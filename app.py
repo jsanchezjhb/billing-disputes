@@ -2421,7 +2421,7 @@ app.layout = html.Div([
         # Hidden placeholders — required for Dash to register download callbacks at startup
         # Download buttons — always in layout, shown after package is generated
         html.Div(id="dl-btn-container", style={"display":"none"}, children=[
-            html.Button("⬇  Download All (ZIP)", id="dl-btn-all-v", n_clicks=0,
+            html.Button("⬇  Download All (Combined PDF)", id="dl-btn-all-v", n_clicks=0,
                 style={"display":"block","width":"100%","textAlign":"center",
                        "padding":"12px 14px","marginBottom":"12px",
                        "background":"#0f172a","color":"#f1f5f9","border":"none",
@@ -2731,16 +2731,25 @@ def dl4(n, store):
 def dl_all(n, store):
     if not store or not n:
         return dash.no_update
-    import base64, zipfile, io as _io
-    zip_buf = _io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fn, b64data in store.items():
-            zf.writestr(fn, base64.b64decode(b64data))
-    zip_buf.seek(0)
-    # Use first filename to derive dispute slug for the zip name
-    first_fn = list(store.keys())[0]
+    import base64
+    from pypdf import PdfWriter, PdfReader
+    # Merge the individual PDFs (ordered by their _1_, _2_, ... filename prefix) into one
+    # file. The separate PDFs stay in the store for the individual download buttons.
+    def _order(fn):
+        m = re.search(r"_(\d+)_", fn)
+        return int(m.group(1)) if m else 999
+    writer = PdfWriter()
+    for fn in sorted(store.keys(), key=_order):
+        reader = PdfReader(io.BytesIO(base64.b64decode(store[fn])))
+        for page in reader.pages:
+            writer.add_page(page)
+    out = io.BytesIO()
+    writer.write(out)
+    out.seek(0)
+    # Use first filename to derive dispute slug for the combined PDF name
+    first_fn = sorted(store.keys(), key=_order)[0]
     slug = first_fn.split("_1_")[0] if "_1_" in first_fn else "dispute"
-    return dcc.send_bytes(zip_buf.read(), filename=slug + "_evidence_package.zip")
+    return dcc.send_bytes(out.read(), filename=slug + "_evidence_package.pdf")
 
 def _download(n, store, idx):
     if not store or not n:
